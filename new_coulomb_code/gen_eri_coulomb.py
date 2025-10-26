@@ -75,9 +75,8 @@ for a, b in new_ab_list:
             code = write_coulomb_fock_code(eri_name)
 
         if len(count) == 1:
-            fh.write('\n'.join(code) + '\n')
+            #fh.write('\n'.join(code) + '\n')
 
-            """
             # find out the lines of code that need factoring
 
             # start and end index pairs for the lines of code that need to be factored
@@ -95,22 +94,22 @@ for a, b in new_ab_list:
 
                 if kernel_name is not None:
                     if line.lstrip().startswith('+ F'):
-                        assert line.index('+') == 20
+                        assert line.index('+') == 16
                         term_name = line.strip()
                         continue
 
                     if term_name is not None:
-                        if line.rstrip() == ' ' * 20 + ')':
+                        if line.rstrip() == ' ' * 16 + ')':
                             term_name = None
                             continue
 
                     if term_name is not None:
-                        if line[:24] == ' ' * 24 and len(line) > 24 and line[24:28] != ' ' * 4 and line.strip() != ')':
+                        if line[:20] == ' ' * 20 and len(line) > 20 and line[20:24] != ' ' * 4 and line.strip() != ')':
                             subterm_name = line.strip()
                             start_idx = line_idx + 1
 
                         if subterm_name is not None:
-                            if line.rstrip() == ' ' * 24 + ')':
+                            if line.rstrip() == ' ' * 20 + ')':
                                 subterm_name = None
                                 end_idx = line_idx
                                 assert end_idx > start_idx
@@ -178,7 +177,7 @@ for a, b in new_ab_list:
                             factored_code.append(final_expr)
 
                         factored_lines = [
-                            (' ' * 28 + factored_line + '\n')
+                            (' ' * 24 + factored_line + '\n')
                             for factored_line in factored_code]
 
                         fh.write('\n'.join(factored_lines))
@@ -195,7 +194,6 @@ for a, b in new_ab_list:
             print()
             print(f'FLOP count:  before  {total_flop_count_original},  after  {total_flop_count_factored}')
             print()
-            """
 
         else:
             new_code = split_coulomb_fock_code(eri_name, code, count)
