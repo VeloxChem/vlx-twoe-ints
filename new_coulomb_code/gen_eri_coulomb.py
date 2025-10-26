@@ -199,9 +199,8 @@ for a, b in new_ab_list:
 
         else:
             new_code = split_coulomb_fock_code(eri_name, code, count)
-            fh.write('\n'.join(new_code) + '\n')
+            #fh.write('\n'.join(new_code) + '\n')
 
-            """
             kernel_name = None
             term_name = None
             code_dict = {}
@@ -216,7 +215,7 @@ for a, b in new_ab_list:
 
                 if kernel_name is not None:
                     if line.lstrip().startswith('+ F'):
-                        assert line.index('+') == 24
+                        assert line.index('+') == 20
                         term_name = line.strip()
                         assert term_name not in code_dict[kernel_name]
                         code_dict[kernel_name][term_name] = []
@@ -276,7 +275,7 @@ for a, b in new_ab_list:
                         final_expr = str(new_expr)
                         final_expr = final_expr.replace('_prefix_', '[')
                         final_expr = final_expr.replace('_suffix_', ']')
-                        #print(' ' * 24 + final_expr)
+                        #print(' ' * 20 + final_expr)
 
                         if not final_expr.startswith('-'):
                             final_expr = '+' + final_expr
@@ -301,14 +300,14 @@ for a, b in new_ab_list:
 
                 if kernel_name is not None:
                     if line.lstrip().startswith('+ F'):
-                        assert line.index('+') == 24
+                        assert line.index('+') == 20
                         term_name = line.strip()
                         fh.write(line + '\n')
                         fh.write('\n')
                         for factored_line in factored_code[kernel_name][term_name]:
-                            fh.write(' ' * 28 + factored_line + '\n')
+                            fh.write(' ' * 24 + factored_line + '\n')
                             fh.write('\n')
-                        fh.write(' ' * 24 + ')' + '\n')
+                        fh.write(' ' * 20 + ')' + '\n')
                         continue
 
                     if term_name is not None:
@@ -322,6 +321,5 @@ for a, b in new_ab_list:
                         fh.write(line + '\n')
                 else:
                     fh.write(line + '\n')
-            """
 
 fh.close()
