@@ -27,7 +27,12 @@
 #  LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
 #  OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+from itertools import combinations
+from collections import Counter
+import math
+import sympy as sp
 import numpy as np
+
 from sympy import cse, collect, factor, parse_expr, count_ops
 from sympy import factor_list
 from sympy import Mul
@@ -36,14 +41,7 @@ from erisplitcounter import count_split_twoe_ints
 from coulombfockwriter import write_coulomb_fock_code
 from coulombfockddwriter import write_coulomb_fock_dd_code
 from coulombfocksplitter import split_coulomb_fock_code
-
-
-def factor_expr(expr):
-
-    coeff, factors = factor_list(expr)
-    factored_full = coeff * Mul(*[f**e for f, e in factors])
-
-    return factored_full
+from factorexpr import factor_expr
 
 
 vlxpath = '../../VeloxChem.gpu'
@@ -124,7 +122,6 @@ for a, b in new_ab_list:
 
                 for start, end in start_end_index_pairs:
                     if code_line_idx == start:
-                        print('code line:', code_line_idx)
                         need_factoring = True
 
                         # grouping
@@ -152,17 +149,11 @@ for a, b in new_ab_list:
                             raw_expr = raw_expr.replace('[', '_prefix_')
                             raw_expr = raw_expr.replace(']', '_suffix_')
 
-                            #print('==raw_expr==', raw_expr)
-
                             # sympy
                             expr = parse_expr(raw_expr)
-                            print("Original ops:", count_ops(expr))
                             new_expr = factor_expr(expr)
-                            #if count_ops(new_expr) > count_ops(expr):
-                            #    new_expr = factor_expr(new_expr)
                             if count_ops(new_expr) > count_ops(expr):
                                 new_expr = expr
-                            print("Factored ops:", count_ops(new_expr))
 
                             total_flop_count_original += count_ops(expr)
                             total_flop_count_factored += count_ops(new_expr)
@@ -192,7 +183,7 @@ for a, b in new_ab_list:
                     fh.write(code_line + '\n')
 
             print()
-            print(f'FLOP count:  before  {total_flop_count_original},  after  {total_flop_count_factored}')
+            print(f'{kernel_name}:  before  {total_flop_count_original},  after  {total_flop_count_factored}')
             print()
 
         else:
@@ -249,23 +240,17 @@ for a, b in new_ab_list:
                     factored_code[kernel_name][term_name] = []
 
                     for len_line in length_dict:
-                        #print(f'  {len_line}:', len(length_dict[len_line]))
                         raw_expr = ' '.join([x.strip() for x in length_dict[len_line]])
                         for int_i in range(20):
                             raw_expr = raw_expr.replace(f'(-{int_i}.0)', f'Integer(-{int_i})')
                         raw_expr = raw_expr.replace('[', '_prefix_')
                         raw_expr = raw_expr.replace(']', '_suffix_')
-                        #print(raw_expr)
 
                         # sympy
                         expr = parse_expr(raw_expr)
-                        #print("Original ops:", count_ops(expr))
                         new_expr = factor_expr(expr)
-                        #if count_ops(new_expr) > count_ops(expr):
-                        #    new_expr = factor_expr(new_expr)
                         if count_ops(new_expr) > count_ops(expr):
                             new_expr = expr
-                        #print("Factored ops:", count_ops(new_expr))
 
                         kernel_flop_count_original += count_ops(expr)
                         kernel_flop_count_factored += count_ops(new_expr)
@@ -273,7 +258,6 @@ for a, b in new_ab_list:
                         final_expr = str(new_expr)
                         final_expr = final_expr.replace('_prefix_', '[')
                         final_expr = final_expr.replace('_suffix_', ']')
-                        #print(' ' * 20 + final_expr)
 
                         if not final_expr.startswith('-'):
                             final_expr = '+' + final_expr
