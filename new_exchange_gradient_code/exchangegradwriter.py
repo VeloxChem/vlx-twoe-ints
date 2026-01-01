@@ -155,8 +155,6 @@ def write_exchange_gradient_code(eri_name, header_only=False, grad_atom='i'):
     code.append('')
     code.append('    ERIs[threadIdx.y][threadIdx.x] = 0.0;')
     code.append('')
-    code.append('    g0 = grad_cart_ind;')
-    code.append('')
     code.append('    if ((threadIdx.y == 0) && (threadIdx.x == 0))')
     code.append('    {')
 
@@ -169,12 +167,14 @@ def write_exchange_gradient_code(eri_name, header_only=False, grad_atom='i'):
         code.append('        d_cart_inds[5][0] = 2; d_cart_inds[5][1] = 2;')
         code.append('')
 
-    if angmom_sum >= 2:
+    if angmom_sum >= 1:
         code.append('        delta[0][0] = 1.0; delta[0][1] = 0.0; delta[0][2] = 0.0;')
         code.append('        delta[1][0] = 0.0; delta[1][1] = 1.0; delta[1][2] = 0.0;')
         code.append('        delta[2][0] = 0.0; delta[2][1] = 0.0; delta[2][2] = 1.0;')
         code.append('')
 
+    code.append(f'        g0 = grad_cart_ind;')
+    code.append('')
     code.append(f'        i = pair_inds_i_for_K_{a}{c}[ik];')
     code.append(f'        k = pair_inds_k_for_K_{a}{c}[ik];')
     code.append('')
@@ -358,9 +358,8 @@ def write_exchange_gradient_code(eri_name, header_only=False, grad_atom='i'):
     code.append(f'            {{')
     for am in range(1, angmom_sum+2):
         code.append(f'                F{angmom_sum+1}_t[{am}] *= ' + ' * '.join(['d2'] * am) + ';')
-    if angmom_sum > 0:
-        code.append(f'            }}')
-        code.append('')
+    code.append(f'            }}')
+    code.append('')
 
     code.append(f'            const double QC_x = (a_l * inv_S2) * (r_l[g0] - r_k[g0]);')
     code.append('')
@@ -405,7 +404,6 @@ def write_exchange_gradient_code(eri_name, header_only=False, grad_atom='i'):
         code.append(f'            ERIs[threadIdx.y][threadIdx.x] -= eri_ijkl * mat_D_full_AO[l_cgto * naos + j_cgto];')
     else:
         assert False
-    code.append('')
 
     code.append('        }')
     code.append('    }')
