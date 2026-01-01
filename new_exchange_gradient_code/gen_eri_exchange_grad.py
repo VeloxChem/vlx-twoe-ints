@@ -27,6 +27,7 @@
 #  LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
 #  OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+from mpi4py import MPI
 from itertools import combinations
 from collections import Counter
 import math
@@ -43,6 +44,10 @@ from exchangegradwriter import write_exchange_gradient_code
 from exchangegradsplitter import split_exchange_gradient_code
 from factorexpr import factor_expr
 
+
+comm = MPI.COMM_WORLD
+rank = comm.Get_rank()
+nnodes = comm.Get_size()
 
 vlxpath = '../../VeloxChem.gpu'
 
@@ -71,7 +76,8 @@ assert len(args_list) == 2
 a, c = args_list[0]
 b, d = args_list[1]
 
-fh = open(f'test_exchange_grad_{a}{b}{c}{d}.cu', 'w')
+if rank == 0:
+    fh = open(f'mpi_test_exchange_grad_{a}{b}{c}{d}.cu', 'w')
 
 assert a in angmoms
 assert c in angmoms
@@ -101,13 +107,16 @@ for a, c in ac_list:
 
             count = count_split_twoe_ints_grad(vlxpath, 'exchange', eri_name, grad_atom=grad_atom)
 
+            if rank == 0:
+                print('count:',count)
+                print('len_count:',len(count))
+                sys.stdout.flush()
+
             code = write_exchange_gradient_code(eri_name, header_only=False, grad_atom=grad_atom)
 
             if len(count) == 1:
 
-                code = write_exchange_gradient_code(eri_name, header_only=header_only, grad_atom=grad_atom)
-
-                #fh.write('\n'.join(code) + '\n')
+                #code = write_exchange_gradient_code(eri_name, header_only=header_only, grad_atom=grad_atom)
 
                 # find out the lines of code that need factoring
 
@@ -170,7 +179,9 @@ for a, c in ac_list:
                                 if len_line not in length_dict:
                                     length_dict[len_line] = []
                                 length_dict[len_line].append(line)
-                            print(length_dict.keys())
+                            if rank == 0:
+                                print(length_dict.keys())
+                                sys.stdout.flush()
 
                             # factoring
 
@@ -205,7 +216,8 @@ for a, c in ac_list:
                                 (' ' * 28 + factored_line + '\n')
                                 for factored_line in factored_code]
 
-                            fh.write('\n'.join(factored_lines))
+                            if rank == 0:
+                                fh.write('\n'.join(factored_lines))
 
                             break
 
@@ -214,15 +226,17 @@ for a, c in ac_list:
                             break
 
                     if not need_factoring:
-                        fh.write(code_line + '\n')
+                        if rank == 0:
+                            fh.write(code_line + '\n')
 
-                print()
-                print(f'{kernel_name}:  before  {total_flop_count_original},  after  {total_flop_count_factored}')
-                print()
+                if rank == 0:
+                    print()
+                    print(f'{kernel_name}:  before  {total_flop_count_original},  after  {total_flop_count_factored}')
+                    print()
+                    sys.stdout.flush()
 
             else:
                 new_code = split_exchange_gradient_code(eri_name, code, count, grad_atom=grad_atom)
-                #fh.write('\n'.join(new_code) + '\n')
 
                 kernel_name = None
                 term_name = None
@@ -252,13 +266,20 @@ for a, c in ac_list:
                         if term_name is not None:
                             code_dict[kernel_name][term_name].append(line.strip())
 
-                factored_code = {}
-                for kernel_name in code_dict:
+                local_factored_code = {}
+                kernel_names = list(code_dict.keys())
+
+                for kernel_name in kernel_names[rank::nnodes]:
+
+                    print()
+                    print(f'{kernel_name} started on rank {rank}')
+                    print()
+                    sys.stdout.flush()
 
                     kernel_flop_count_original = 0
                     kernel_flop_count_factored = 0
 
-                    factored_code[kernel_name] = {}
+                    local_factored_code[kernel_name] = {}
 
                     for term_name in code_dict[kernel_name]:
                         length_dict = {}
@@ -269,9 +290,10 @@ for a, c in ac_list:
                             if len_line not in length_dict:
                                 length_dict[len_line] = []
                             length_dict[len_line].append(line)
-                        print(length_dict.keys())
+                        print(length_dict.keys(), f'(rank {rank})')
+                        sys.stdout.flush()
 
-                        factored_code[kernel_name][term_name] = []
+                        local_factored_code[kernel_name][term_name] = []
 
                         for len_line in length_dict:
                             raw_expr = ' '.join([x.strip() for x in length_dict[len_line]])
@@ -296,13 +318,26 @@ for a, c in ac_list:
                             if not final_expr.startswith('-'):
                                 final_expr = '+' + final_expr
 
-                            factored_code[kernel_name][term_name].append(final_expr)
+                            local_factored_code[kernel_name][term_name].append(final_expr)
 
                     print()
                     print(f'{kernel_name}:  before  {kernel_flop_count_original},  after  {kernel_flop_count_factored}')
                     print()
+                    sys.stdout.flush()
 
-                print()
+                gathered_factored_code = comm.gather(local_factored_code, root=0)
+
+                if rank == 0:
+                    factored_code = {}
+                    max_length = max([len(f_c) for f_c in gathered_factored_code])
+                    for idx in range(max_length):
+                        for p in range(nnodes):
+                            if idx < len(gathered_factored_code[p]):
+                                factored_code.update(gathered_factored_code[p])
+
+                if rank == 0:
+                    print()
+                    sys.stdout.flush()
 
                 kernel_name = None
                 term_name = None
@@ -311,19 +346,21 @@ for a, c in ac_list:
 
                     if eri_name.upper() in line:
                         kernel_name = line.strip().split('(')[0]
-                        fh.write(line + '\n')
+                        if rank == 0:
+                            fh.write(line + '\n')
                         continue
 
                     if kernel_name is not None:
                         if line.lstrip().startswith('+ F'):
                             assert line.index('+') == 24
                             term_name = line.strip()
-                            fh.write(line + '\n')
-                            fh.write('\n')
-                            for factored_line in factored_code[kernel_name][term_name]:
-                                fh.write(' ' * 28 + factored_line + '\n')
+                            if rank == 0:
+                                fh.write(line + '\n')
                                 fh.write('\n')
-                            fh.write(' ' * 24 + ')' + '\n')
+                                for factored_line in factored_code[kernel_name][term_name]:
+                                    fh.write(' ' * 28 + factored_line + '\n')
+                                    fh.write('\n')
+                                fh.write(' ' * 24 + ')' + '\n')
                             continue
 
                         if term_name is not None:
@@ -334,8 +371,11 @@ for a, c in ac_list:
                         if term_name is not None:
                             pass
                         else:
-                            fh.write(line + '\n')
+                            if rank == 0:
+                                fh.write(line + '\n')
                     else:
-                        fh.write(line + '\n')
+                        if rank == 0:
+                            fh.write(line + '\n')
 
-fh.close()
+if rank == 0:
+    fh.close()
