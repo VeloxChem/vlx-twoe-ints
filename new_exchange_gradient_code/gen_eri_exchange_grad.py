@@ -218,6 +218,7 @@ for a, c in ac_list:
 
                             if rank == 0:
                                 fh.write('\n'.join(factored_lines))
+                                fh.flush()
 
                             break
 
@@ -228,6 +229,7 @@ for a, c in ac_list:
                     if not need_factoring:
                         if rank == 0:
                             fh.write(code_line + '\n')
+                            fh.flush()
 
                 if rank == 0:
                     print()
@@ -266,20 +268,14 @@ for a, c in ac_list:
                         if term_name is not None:
                             code_dict[kernel_name][term_name].append(line.strip())
 
-                local_factored_code = {}
+                tasks = []
+
                 kernel_names = list(code_dict.keys())
 
-                for kernel_name in kernel_names[rank::nnodes]:
+                for kernel_name in kernel_names:
 
-                    print()
-                    print(f'{kernel_name} started on rank {rank}')
-                    print()
-                    sys.stdout.flush()
-
-                    kernel_flop_count_original = 0
-                    kernel_flop_count_factored = 0
-
-                    local_factored_code[kernel_name] = {}
+                    #kernel_flop_count_original = 0
+                    #kernel_flop_count_factored = 0
 
                     for term_name in code_dict[kernel_name]:
                         length_dict = {}
@@ -293,47 +289,67 @@ for a, c in ac_list:
                         print(length_dict.keys(), f'(rank {rank})')
                         sys.stdout.flush()
 
-                        local_factored_code[kernel_name][term_name] = []
-
                         for len_line in length_dict:
                             raw_expr = ' '.join([x.strip() for x in length_dict[len_line]])
-                            for int_i in range(20):
-                                raw_expr = raw_expr.replace(f'(-{int_i}.0)', f'Integer(-{int_i})')
-                            raw_expr = raw_expr.replace('[', '_prefix_')
-                            raw_expr = raw_expr.replace(']', '_suffix_')
 
-                            # sympy
-                            expr = parse_expr(raw_expr)
-                            new_expr = factor_expr(expr)
-                            if count_ops(new_expr) > count_ops(expr):
-                                new_expr = expr
+                            tasks.append((kernel_name, term_name, raw_expr))
 
-                            kernel_flop_count_original += count_ops(expr)
-                            kernel_flop_count_factored += count_ops(new_expr)
+                tasks = comm.bcast(tasks, root=0)
 
-                            final_expr = str(new_expr)
-                            final_expr = final_expr.replace('_prefix_', '[')
-                            final_expr = final_expr.replace('_suffix_', ']')
+                local_results = []
 
-                            if not final_expr.startswith('-'):
-                                final_expr = '+' + final_expr
-
-                            local_factored_code[kernel_name][term_name].append(final_expr)
+                for task in tasks[rank::nnodes]:
+                    kernel_name, term_name, raw_expr = task
 
                     print()
-                    print(f'{kernel_name}:  before  {kernel_flop_count_original},  after  {kernel_flop_count_factored}')
+                    print(f'{kernel_name} {term_name[:10]}... started on rank {rank}')
                     print()
                     sys.stdout.flush()
 
-                gathered_factored_code = comm.gather(local_factored_code, root=0)
+                    for int_i in range(20):
+                        raw_expr = raw_expr.replace(f'(-{int_i}.0)', f'Integer(-{int_i})')
+                    raw_expr = raw_expr.replace('[', '_prefix_')
+                    raw_expr = raw_expr.replace(']', '_suffix_')
+
+                    # sympy
+                    expr = parse_expr(raw_expr)
+                    new_expr = factor_expr(expr)
+                    if count_ops(new_expr) > count_ops(expr):
+                        new_expr = expr
+
+                    #kernel_flop_count_original += count_ops(expr)
+                    #kernel_flop_count_factored += count_ops(new_expr)
+                    kernel_flop_count_original = count_ops(expr)
+                    kernel_flop_count_factored = count_ops(new_expr)
+
+                    final_expr = str(new_expr)
+                    final_expr = final_expr.replace('_prefix_', '[')
+                    final_expr = final_expr.replace('_suffix_', ']')
+
+                    if not final_expr.startswith('-'):
+                        final_expr = '+' + final_expr
+
+                    local_results.append((kernel_name, term_name, final_expr))
+
+                    print()
+                    print(f'{kernel_name} {term_name[:10]}:  before  {kernel_flop_count_original},  after  {kernel_flop_count_factored}')
+                    print()
+                    sys.stdout.flush()
+
+                gathered_results = comm.gather(local_results, root=0)
 
                 if rank == 0:
                     factored_code = {}
-                    max_length = max([len(f_c) for f_c in gathered_factored_code])
+                    max_length = max([len(r) for r in gathered_results])
                     for idx in range(max_length):
                         for p in range(nnodes):
-                            if idx < len(gathered_factored_code[p]):
-                                factored_code.update(gathered_factored_code[p])
+                            if idx < len(gathered_results[p]):
+                                kernel_name, term_name, final_expr = gathered_results[p][idx]
+                                if kernel_name not in factored_code:
+                                    factored_code[kernel_name] = {}
+                                if term_name not in factored_code[kernel_name]:
+                                    factored_code[kernel_name][term_name] = []
+                                factored_code[kernel_name][term_name].append(final_expr)
 
                 if rank == 0:
                     print()
@@ -348,6 +364,7 @@ for a, c in ac_list:
                         kernel_name = line.strip().split('(')[0]
                         if rank == 0:
                             fh.write(line + '\n')
+                            fh.flush()
                         continue
 
                     if kernel_name is not None:
@@ -361,6 +378,7 @@ for a, c in ac_list:
                                     fh.write(' ' * 28 + factored_line + '\n')
                                     fh.write('\n')
                                 fh.write(' ' * 24 + ')' + '\n')
+                                fh.flush()
                             continue
 
                         if term_name is not None:
@@ -373,9 +391,11 @@ for a, c in ac_list:
                         else:
                             if rank == 0:
                                 fh.write(line + '\n')
+                                fh.flush()
                     else:
                         if rank == 0:
                             fh.write(line + '\n')
+                            fh.flush()
 
 if rank == 0:
     fh.close()
