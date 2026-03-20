@@ -2,7 +2,7 @@ import os
 
 def generate_header_from_cu(cu_filename, h_filename):
     if not os.path.exists(cu_filename):
-        print(f"Error: 找不到文件 {cu_filename}！请确保它和本脚本在同一目录下。")
+        print(f"[ERROR] File not found: {cu_filename}. Please make sure it is in the same directory as this script.")
         return
 
     with open(cu_filename, 'r') as f:
@@ -15,10 +15,10 @@ def generate_header_from_cu(cu_filename, h_filename):
     for line in lines:
         stripped = line.strip()
         
-        # 匹配函数名
+        # Match kernel function name
         if stripped.startswith('computeCoulombFock') and '(' in stripped:
             in_sig = True
-            # ====== 修改这里：精确补全 Launch Bounds 宏 ======
+            # ====== Modify here: explicitly add launch bounds macro ======
             current_sig = ['__global__ void __launch_bounds__(TILE_SIZE_J)\n' + line.rstrip()]
             
             if ')' in stripped:
@@ -41,9 +41,9 @@ def generate_header_from_cu(cu_filename, h_filename):
             f.write(sig + "\n\n")
             
         f.write("} // namespace gpu\n")
-        
-    print(f"🎉 成功从 {cu_filename} 提取了 {len(signatures)} 个 Kernel 声明！")
-    print(f"✅ 头文件已生成: {h_filename}")
+
+    print(f"[INFO] Extracted {len(signatures)} kernel declarations from {cu_filename}")
+    print(f"[INFO] Generated header file: {h_filename}")
 
 if __name__ == "__main__":
     input_cu = 'test_coulomb_sp.cu'

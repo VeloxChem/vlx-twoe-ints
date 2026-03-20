@@ -14,17 +14,17 @@ from coulombfockwriter import write_coulomb_fock_code
 from coulombfocksplitter import split_coulomb_fock_code
 from factorexpr import factor_expr
 
-# ======== 修复版：自动翻译为 FP64 版本的逻辑 ========
+# ======== Patched logic: automatically translate to the FP64 version ========
 def generate_fp64_code(base_lines, eri_name):
     out = []
-    # 修复1：严格使用大写以匹配核函数名称
+    # Fix 1: strictly use uppercase to match the kernel function name
     eri_upper = eri_name.upper() 
     
     for line in base_lines:
         if f'computeCoulombFock{eri_upper}(' in line:
             line = line.replace(f'computeCoulombFock{eri_upper}(', f'computeCoulombFock{eri_upper}_FP64(')
         
-        # 使用泛型匹配，无论是 ss_mat_Q 还是 pp_mat_Q 统统删掉
+        # Use a generic match and remove both ss_mat_Q and pp_mat_Q variants
         if '_mat_Q_local' in line and 'const double*' in line: continue
         if '_mat_Q,' in line and 'const double*' in line: continue
             
@@ -41,7 +41,7 @@ def generate_fp64_code(base_lines, eri_name):
             line = '    for (uint32_t m = 0; m < prec_cut; m++)'
             
         if 'fabs(' in line and '_mat_Q_local' in line and '<= eri_threshold' in line:
-            # 找到 "|| (fabs" 的位置并安全截断，加上右括号
+            # Find the "|| (fabs" segment, truncate safely, and close the parenthesis
             idx = line.find('|| (fabs')
             if idx != -1:
                 line = line[:idx].rstrip() + ')'
@@ -49,12 +49,12 @@ def generate_fp64_code(base_lines, eri_name):
         out.append(line)
     return out
 
-# ======== 修复版：自动翻译为 FP32 版本的逻辑 ========
+# ======== Patched logic: automatically translate to the FP32 version ========
 def generate_fp32_code(base_lines, eri_name):
     out = []
     eri_upper = eri_name.upper()
     
-    # 定义所有需要被强制加上 _f 后缀的局部变量名
+    # Define all local variable names that must be forced to use the _f suffix
     vars_to_f = [
         'a_i', 'a_j', 'r_i', 'r_j', 'S_ij_00', 'S1', 'inv_S1', 'PA_0', 'PB_0',
         'a_k', 'a_l', 'r_k', 'r_l', 'S_kl_00', 'S2', 'inv_S2', 'inv_S4', 'PQ', 
@@ -62,7 +62,7 @@ def generate_fp32_code(base_lines, eri_name):
     ]
     
     for line in base_lines:
-        # 修改函数名
+        # Rename the function
         if f'computeCoulombFock{eri_upper}(' in line:
             line = line.replace(f'computeCoulombFock{eri_upper}(', f'computeCoulombFock{eri_upper}_FP32(')
             out.append(line)
@@ -71,7 +71,7 @@ def generate_fp32_code(base_lines, eri_name):
         if '_mat_Q_local' in line and 'const double*' in line: continue
         if '_mat_Q,' in line and 'const double*' in line: continue
         
-        # 签名参数类型转换 (正则匹配动态加上 _f)
+        # Convert signature parameter types and dynamically append _f via regex
         if 'const double*' in line and 'mat_J' not in line:
             line = line.replace('const double*', 'const float* ')
             line = re.sub(r'([a-z]_prim_info)', r'\1_f', line)
@@ -84,7 +84,7 @@ def generate_fp32_code(base_lines, eri_name):
         if 'const double    eri_threshold)' in line:
             line = '                       const uint32_t* prec_cut_ij_tile,\n                       const uint32_t* screen_cut_ij_tile)'
             
-        # 核心定义转换为 float
+        # Convert core definitions to float
         line = line.replace('__shared__ double   delta', '__shared__ float   delta_f')
         line = line.replace('double a_i, a_j, r_i[3], r_j[3], S_ij_00, S1, inv_S1;', 'float a_i_f, a_j_f, r_i_f[3], r_j_f[3], S_ij_00_f, S1_f, inv_S1_f;')
         line = line.replace('double PA_0, PB_0;', 'float PA_0_f, PB_0_f;')
@@ -93,20 +93,20 @@ def generate_fp32_code(base_lines, eri_name):
         line = line.replace('const double r_l[3]', 'const float r_l_f[3]')
         line = line.replace('const double PQ[3]', 'const float PQ_f[3]')
         line = line.replace('const double eri_ijkl', 'const float eri_ijkl_f')
-        line = re.sub(r'double\s+(F\d+_t)\[', r'float \1_f[', line) # 动态匹配 F0_t, F4_t 等
+        line = re.sub(r'double\s+(F\d+_t)\[', r'float \1_f[', line) # Dynamically match F0_t, F4_t, etc.
         
-        # 遍历局部变量替换
+        # Replace local variables one by one
         for v in vars_to_f:
             line = re.sub(rf'\b{v}\b', f'{v}_f', line)
             
         line = re.sub(r'\b(F\d+_t)\b', r'\1_f', line)
 
-        # 调用的数学与工具函数转换
+        # Convert math and helper function calls
         line = line.replace('MATH_CONST_INV_PI', 'MATH_CONST_INV_PI_F')
         line = line.replace('sqrt(', 'sqrtf(')
         line = line.replace('gpu::computeBoysFunction(', 'gpu::computeBoysFunction_f(')
         
-        # 全局数组取值访问动态替换为 _f (适配 s_prim_info / p_prim_info 等)
+        # Dynamically redirect global-array accesses to the _f versions
         line = re.sub(r'([a-z]_prim_info)\[', r'\1_f[', line)
         line = re.sub(r'([a-z]{2}_pair_data_local)\[', r'\1_f[', line)
         line = re.sub(r'([a-z]{2}_pair_data)\[', r'\1_f[', line)
@@ -114,7 +114,7 @@ def generate_fp32_code(base_lines, eri_name):
         line = line.replace('boys_func_table,', 'boys_func_table_f,')
         line = line.replace('boys_func_ft)', 'boys_func_ft_f)')
 
-        # Cut 插入
+        # Insert cut handling
         if 'const uint32_t ij = blockDim.x' in line:
             out.append(line)
             out.append('    const uint32_t ij_tile = blockIdx.x;')
@@ -130,11 +130,11 @@ def generate_fp32_code(base_lines, eri_name):
             if idx != -1:
                 line = line[:idx].rstrip() + ')'
 
-        # 安全 S1_f 倒数处理
+        # Safely handle the reciprocal of S1_f
         if 'inv_S1_f = ' in line and '1.0' in line:
             line = '        inv_S1_f = (float) (1.0 / (double)S1_f);'
 
-        # 累加阶段拆解处理
+        # Split the accumulation stage into explicit steps
         if 'ERIs[threadIdx.y][threadIdx.x] += eri_ijkl_f *' in line:
             d_match = re.search(r'([a-z]{2}_mat_D_f)', line)
             d_arr = d_match.group(1) if d_match else 'mat_D_f'
@@ -152,7 +152,7 @@ def generate_fp32_code(base_lines, eri_name):
             out.append('        ERIs[threadIdx.y][threadIdx.x] += (double)contrib_f;')
             continue
 
-        # 小数常量替换为带有 f 后缀 (比如 1.0 -> 1.0f，同时避开数组索引和特定行)
+        # Add an f suffix to floating-point literals while avoiding array indices and special cases
         if 'mat_J' not in line and 'ERIs' not in line and 'inv_S1_f =' not in line:
             line = re.sub(r'(?<![a-zA-Z0-9_])(\d+\.\d+)(?![fF0-9])', r'\1f', line)
 
@@ -261,7 +261,7 @@ for a, b in new_ab_list:
 
             print(f'{kernel_name}: before {total_flop_count_original}, after {total_flop_count_factored}\n')
 
-            # ======== 写入三大版本 ========
+            # ======== Write the three generated variants ========
             fh.write('\n// ================= Original =================\n')
             fh.write('\n'.join(base_factored_code_lines) + '\n')
             
