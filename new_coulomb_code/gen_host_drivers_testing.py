@@ -117,7 +117,7 @@ def generate_host_driver_code(eri_name):
     prim_args_f_str = ", ".join(prim_args_f_list)
 
     c = []
-    c.append(f"        if ({ab}_prim_pair_count > 0) {{")
+    c.append(f"        if ({cd}_prim_pair_count > 0) {{")
     c.append(f"            double *d_mat_J2_2kernels, *d_mat_J2_ref;")
     c.append(f"            gpuSafe(gpuMalloc(&d_mat_J2_2kernels, sizeof(double) * {ab}_prim_pair_count_local));")
     c.append(f"            gpuSafe(gpuMalloc(&d_mat_J2_ref, sizeof(double) * {ab}_prim_pair_count_local));")
@@ -227,13 +227,14 @@ def generate_host_driver_code(eri_name):
 
 
 if __name__ == "__main__":
-    angmoms = 'sp'
+    angmoms = 'spd'
     ab_pairs = []
     for i, a in enumerate(angmoms):
         for b in angmoms[i:]:
             ab_pairs.append(a + b)
     
     cd_pairs = list(ab_pairs)
+    ab_pairs = ['ss', 'sp', 'pp']
     
     with open('test_host_driver_clean.cpp', 'w') as f:
         f.write(generate_cpp_helpers())

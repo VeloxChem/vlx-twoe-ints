@@ -56,9 +56,9 @@ def generate_fp32_code(base_lines, eri_name):
     
     # Define all local variable names that must be forced to use the _f suffix
     vars_to_f = [
-        'a_i', 'a_j', 'r_i', 'r_j', 'S_ij_00', 'S1', 'inv_S1', 'PA_0', 'PB_0',
-        'a_k', 'a_l', 'r_k', 'r_l', 'S_kl_00', 'S2', 'inv_S2', 'inv_S4', 'PQ', 
-        'r2_PQ', 'Lambda', 'QC_0', 'QD_0', 'delta', 'eri_ijkl'
+        'a_i', 'a_j', 'r_i', 'r_j', 'S_ij_00', 'S1', 'inv_S1', 'PA_0', 'PA_1', 'PB_0', 'PB_1',
+        'a_k', 'a_l', 'r_k', 'r_l', 'S_kl_00', 'S2', 'inv_S2', 'inv_S4', 'PQ',
+        'r2_PQ', 'Lambda', 'QC_0', 'QC_1', 'QD_0', 'QD_1', 'delta', 'eri_ijkl'
     ]
     
     for line in base_lines:
@@ -87,7 +87,9 @@ def generate_fp32_code(base_lines, eri_name):
         # Convert core definitions to float
         line = line.replace('__shared__ double   delta', '__shared__ float   delta_f')
         line = line.replace('double a_i, a_j, r_i[3], r_j[3], S_ij_00, S1, inv_S1;', 'float a_i_f, a_j_f, r_i_f[3], r_j_f[3], S_ij_00_f, S1_f, inv_S1_f;')
+        line = line.replace('double PA_0, PA_1;', 'float PA_0_f, PA_1_f;')
         line = line.replace('double PA_0, PB_0;', 'float PA_0_f, PB_0_f;')
+        line = line.replace('double PB_0, PB_1;', 'float PB_0_f, PB_1_f;')
         line = line.replace('double PB_0;', 'float PB_0_f;')
         line = line.replace('const double r_k[3]', 'const float r_k_f[3]')
         line = line.replace('const double r_l[3]', 'const float r_l_f[3]')
@@ -155,6 +157,7 @@ def generate_fp32_code(base_lines, eri_name):
         # Add an f suffix to floating-point literals while avoiding array indices and special cases
         if 'mat_J' not in line and 'ERIs' not in line and 'inv_S1_f =' not in line:
             line = re.sub(r'(?<![a-zA-Z0-9_])(\d+\.\d+)(?![fF0-9])', r'\1f', line)
+            line = line.replace('double J_ij = 0.0f;', 'double J_ij = 0.0;')
 
         out.append(line)
         
@@ -163,7 +166,7 @@ def generate_fp32_code(base_lines, eri_name):
 
 vlxpath = '../../VeloxChem.gpu'
 
-angmoms = 'sp'
+angmoms = 'spd'
 
 ab_list = []
 for i, a in enumerate(angmoms):
@@ -173,7 +176,7 @@ for i, a in enumerate(angmoms):
 cd_list = list(ab_list)
 new_ab_list = ['ss', 'sp', 'pp']
 
-fh = open('test_coulomb_sp.cu', 'w')
+fh = open('test_coulomb_sp_d.cu', 'w')
 
 for a, b in new_ab_list:
     for c, d in cd_list:
