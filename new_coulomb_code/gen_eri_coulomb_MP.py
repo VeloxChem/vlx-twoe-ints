@@ -15,14 +15,13 @@ from coulombfocksplitter import split_coulomb_fock_code
 from factorexpr import factor_expr
 
 # ======== Patched logic: automatically translate to the FP64 version ========
-def generate_fp64_code(base_lines, eri_name):
+def generate_fp64_code(base_lines, kernel_token):
     out = []
-    # Fix 1: strictly use uppercase to match the kernel function name
-    eri_upper = eri_name.upper() 
+    kernel_upper = kernel_token.upper()
     
     for line in base_lines:
-        if f'computeCoulombFock{eri_upper}(' in line:
-            line = line.replace(f'computeCoulombFock{eri_upper}(', f'computeCoulombFock{eri_upper}_FP64(')
+        if f'computeCoulombFock{kernel_upper}(' in line:
+            line = line.replace(f'computeCoulombFock{kernel_upper}(', f'computeCoulombFock{kernel_upper}_FP64(')
         
         # Use a generic match and remove both ss_mat_Q and pp_mat_Q variants
         if '_mat_Q_local' in line and 'const double*' in line: continue
@@ -50,9 +49,9 @@ def generate_fp64_code(base_lines, eri_name):
     return out
 
 # ======== Patched logic: automatically translate to the FP32 version ========
-def generate_fp32_code(base_lines, eri_name):
+def generate_fp32_code(base_lines, kernel_token):
     out = []
-    eri_upper = eri_name.upper()
+    kernel_upper = kernel_token.upper()
     
     # Define all local variable names that must be forced to use the _f suffix
     vars_to_f = [
@@ -63,8 +62,8 @@ def generate_fp32_code(base_lines, eri_name):
     
     for line in base_lines:
         # Rename the function
-        if f'computeCoulombFock{eri_upper}(' in line:
-            line = line.replace(f'computeCoulombFock{eri_upper}(', f'computeCoulombFock{eri_upper}_FP32(')
+        if f'computeCoulombFock{kernel_upper}(' in line:
+            line = line.replace(f'computeCoulombFock{kernel_upper}(', f'computeCoulombFock{kernel_upper}_FP32(')
             out.append(line)
             continue
             
@@ -89,6 +88,7 @@ def generate_fp32_code(base_lines, eri_name):
         line = line.replace('double a_i, a_j, r_i[3], r_j[3], S_ij_00, S1, inv_S1;', 'float a_i_f, a_j_f, r_i_f[3], r_j_f[3], S_ij_00_f, S1_f, inv_S1_f;')
         line = line.replace('double PA_0, PA_1;', 'float PA_0_f, PA_1_f;')
         line = line.replace('double PA_0, PB_0;', 'float PA_0_f, PB_0_f;')
+        line = line.replace('double PA_0, PB_0, PB_1;', 'float PA_0_f, PB_0_f, PB_1_f;')
         line = line.replace('double PB_0, PB_1;', 'float PB_0_f, PB_1_f;')
         line = line.replace('double PB_0;', 'float PB_0_f;')
         line = line.replace('const double r_k[3]', 'const float r_k_f[3]')
@@ -164,6 +164,19 @@ def generate_fp32_code(base_lines, eri_name):
     return out
 
 
+def write_kernel_variants(fh, factored_lines, kernel_token):
+    fh.write('\n// ================= Original =================\n')
+    fh.write('\n'.join(factored_lines) + '\n')
+
+    fp64_lines = generate_fp64_code(factored_lines, kernel_token)
+    fh.write('\n// ================= FP64 =================\n')
+    fh.write('\n'.join(fp64_lines) + '\n')
+
+    fp32_lines = generate_fp32_code(factored_lines, kernel_token)
+    fh.write('\n// ================= FP32 =================\n')
+    fh.write('\n'.join(fp32_lines) + '\n')
+
+
 vlxpath = '../../VeloxChem.gpu'
 
 angmoms = 'spd'
@@ -174,7 +187,7 @@ for i, a in enumerate(angmoms):
         ab_list.append(a + b)
 
 cd_list = list(ab_list)
-new_ab_list = ['ss', 'sp', 'pp']
+new_ab_list = ['ss', 'sp', 'pp', 'sd', 'pd']
 
 fh = open('test_coulomb_sp_d.cu', 'w')
 
@@ -264,16 +277,114 @@ for a, b in new_ab_list:
 
             print(f'{kernel_name}: before {total_flop_count_original}, after {total_flop_count_factored}\n')
 
-            # ======== Write the three generated variants ========
-            fh.write('\n// ================= Original =================\n')
-            fh.write('\n'.join(base_factored_code_lines) + '\n')
-            
-            fp64_lines = generate_fp64_code(base_factored_code_lines, eri_name)
-            fh.write('\n// ================= FP64 =================\n')
-            fh.write('\n'.join(fp64_lines) + '\n')
-            
-            fp32_lines = generate_fp32_code(base_factored_code_lines, eri_name)
-            fh.write('\n// ================= FP32 =================\n')
-            fh.write('\n'.join(fp32_lines) + '\n')
+            write_kernel_variants(fh, base_factored_code_lines, eri_name)
+
+        else:
+            new_code = split_coulomb_fock_code(eri_name, code, count)
+
+            kernel_name = None
+            term_name = None
+            code_dict = {}
+
+            for line in new_code:
+                if eri_name.upper() in line:
+                    kernel_name = line.strip().split('(')[0]
+                    assert kernel_name not in code_dict
+                    code_dict[kernel_name] = {}
+                    continue
+
+                if kernel_name is not None:
+                    if line.lstrip().startswith('+ F'):
+                        assert line.index('+') == 20
+                        term_name = line.strip()
+                        assert term_name not in code_dict[kernel_name]
+                        code_dict[kernel_name][term_name] = []
+                        continue
+
+                    if term_name is not None:
+                        if line.strip() == ')':
+                            term_name = None
+                            continue
+
+                    if term_name is not None:
+                        code_dict[kernel_name][term_name].append(line.strip())
+
+            factored_code = {}
+            for kernel_name in code_dict:
+                kernel_flop_count_original = 0
+                kernel_flop_count_factored = 0
+
+                factored_code[kernel_name] = {}
+
+                for term_name in code_dict[kernel_name]:
+                    length_dict = {}
+                    for line in code_dict[kernel_name][term_name]:
+                        if line[:2] != '+ ':
+                            line = '+ ' + line
+                        len_line = len(line)
+                        if len_line not in length_dict:
+                            length_dict[len_line] = []
+                        length_dict[len_line].append(line)
+
+                    factored_code[kernel_name][term_name] = []
+
+                    for len_line in length_dict:
+                        raw_expr = ' '.join([x.strip() for x in length_dict[len_line]])
+                        for int_i in range(20):
+                            raw_expr = raw_expr.replace(f'(-{int_i}.0)', f'Integer(-{int_i})')
+                        raw_expr = raw_expr.replace('[', '_prefix_').replace(']', '_suffix_')
+
+                        expr = parse_expr(raw_expr)
+                        new_expr = factor_expr(expr)
+                        if count_ops(new_expr) > count_ops(expr):
+                            new_expr = expr
+
+                        kernel_flop_count_original += count_ops(expr)
+                        kernel_flop_count_factored += count_ops(new_expr)
+
+                        final_expr = str(new_expr).replace('_prefix_', '[').replace('_suffix_', ']')
+                        if not final_expr.startswith('-'):
+                            final_expr = '+' + final_expr
+
+                        factored_code[kernel_name][term_name].append(final_expr)
+
+                print(f'{kernel_name}: before {kernel_flop_count_original}, after {kernel_flop_count_factored}\n')
+
+            kernel_name = None
+            term_name = None
+            current_lines = []
+
+            for line in new_code:
+                if eri_name.upper() in line:
+                    if current_lines and kernel_name is not None:
+                        kernel_token = kernel_name.replace('computeCoulombFock', '')
+                        write_kernel_variants(fh, current_lines, kernel_token)
+                    kernel_name = line.strip().split('(')[0]
+                    term_name = None
+                    current_lines = [line]
+                    continue
+
+                if kernel_name is not None:
+                    if line.lstrip().startswith('+ F'):
+                        assert line.index('+') == 20
+                        term_name = line.strip()
+                        current_lines.append(line)
+                        current_lines.append('')
+                        for factored_line in factored_code[kernel_name][term_name]:
+                            current_lines.append(' ' * 24 + factored_line)
+                            current_lines.append('')
+                        current_lines.append(' ' * 20 + ')')
+                        continue
+
+                    if term_name is not None:
+                        if line.strip() == ')':
+                            term_name = None
+                            continue
+                    else:
+                        current_lines.append(line)
+
+            if current_lines and kernel_name is not None:
+                kernel_token = kernel_name.replace('computeCoulombFock', '')
+                write_kernel_variants(fh, current_lines, kernel_token)
 
 fh.close()

@@ -1,3 +1,6 @@
+from erisplitcounter import count_split_twoe_ints
+
+
 def generate_cpp_helpers():
     return """#include <iostream>
 #include <vector>
@@ -103,6 +106,9 @@ def generate_host_driver_code(eri_name):
     ab = eri_name[:2].lower()
     cd = eri_name[2:].lower()
     eri_upper = eri_name.upper()
+    vlxpath = '../../VeloxChem.gpu'
+    split_count = count_split_twoe_ints(vlxpath, 'coulomb', eri_name.lower())
+    kernel_tokens = [eri_upper] if len(split_count) == 1 else [f"{eri_upper}{i}" for i in range(len(split_count))]
     
     prims = sorted(list(set(eri_name.lower())), key=lambda x: 'spd'.index(x))
     
@@ -171,28 +177,39 @@ def generate_host_driver_code(eri_name):
             gpuSafe(gpuMemcpyAsync(d_{p}_prim_info_f, {p}_prim_info_f.data(), {p}_prim_info_f.size() * sizeof(float), gpuMemcpyHostToDevice, stream));
         """)
 
-    c.append(f"""
-            // 1. Original (Baseline Reference)
-            gpu::computeCoulombFock{eri_upper}<<<num_blocks, threads_per_block, 0, stream>>>(
+    original_launches = []
+    fp64_launches = []
+    fp32_launches = []
+
+    for kernel_token in kernel_tokens:
+        original_launches.append(f"""            gpu::computeCoulombFock{kernel_token}<<<num_blocks, threads_per_block, 0, stream>>>(
                                d_mat_J2_ref, {prim_args_str},
                                d_mat_D2, d_{ab}_mat_Q_local, d_{cd}_mat_Q,
                                d_{ab}_first_inds_local, d_{ab}_second_inds_local, d_{ab}_pair_data_local, static_cast<uint32_t>({ab}_prim_pair_count_local),
                                d_{cd}_first_inds, d_{cd}_second_inds, d_{cd}_pair_data, static_cast<uint32_t>({cd}_prim_pair_count),
-                               d_boys_func_table, d_boys_func_ft, eri_threshold);
+                               d_boys_func_table, d_boys_func_ft, eri_threshold);""")
 
-            // 2. FP64 Part (Two Kernels)
-            gpu::computeCoulombFock{eri_upper}_FP64<<<num_blocks, threads_per_block, 0, stream>>>(
+        fp64_launches.append(f"""            gpu::computeCoulombFock{kernel_token}_FP64<<<num_blocks, threads_per_block, 0, stream>>>(
                                d_mat_J2_2kernels, {prim_args_str}, d_mat_D2,
                                d_{ab}_first_inds_local, d_{ab}_second_inds_local, d_{ab}_pair_data_local, static_cast<uint32_t>({ab}_prim_pair_count_local),
                                d_{cd}_first_inds, d_{cd}_second_inds, d_{cd}_pair_data, static_cast<uint32_t>({cd}_prim_pair_count),
-                               d_boys_func_table, d_boys_func_ft, d_prec_cut_ij_tile);
-            
-            // 3. FP32 Part (Two Kernels)
-            gpu::computeCoulombFock{eri_upper}_FP32<<<num_blocks, threads_per_block, 0, stream>>>(
+                               d_boys_func_table, d_boys_func_ft, d_prec_cut_ij_tile);""")
+
+        fp32_launches.append(f"""            gpu::computeCoulombFock{kernel_token}_FP32<<<num_blocks, threads_per_block, 0, stream>>>(
                                d_mat_J2_2kernels, {prim_args_f_str}, d_{cd}_mat_D_f,
                                d_{ab}_first_inds_local, d_{ab}_second_inds_local, d_{ab}_pair_data_local_f, static_cast<uint32_t>({ab}_prim_pair_count_local),
                                d_{cd}_first_inds, d_{cd}_second_inds, d_{cd}_pair_data_f, static_cast<uint32_t>({cd}_prim_pair_count),
-                               d_boys_func_table_f, d_boys_func_ft_f, d_prec_cut_ij_tile, d_screen_cut_ij_tile);
+                               d_boys_func_table_f, d_boys_func_ft_f, d_prec_cut_ij_tile, d_screen_cut_ij_tile);""")
+
+    c.append(f"""
+            // 1. Original (Baseline Reference)
+{chr(10).join(original_launches)}
+
+            // 2. FP64 Part (Two Kernels)
+{chr(10).join(fp64_launches)}
+            
+            // 3. FP32 Part (Two Kernels)
+{chr(10).join(fp32_launches)}
 
             std::vector<double> h_mat_J2_2kernels({ab}_prim_pair_count_local, 0.0);
             std::vector<double> h_mat_J2_ref({ab}_prim_pair_count_local, 0.0);
@@ -234,7 +251,7 @@ if __name__ == "__main__":
             ab_pairs.append(a + b)
     
     cd_pairs = list(ab_pairs)
-    ab_pairs = ['ss', 'sp', 'pp']
+    ab_pairs = ['ss', 'sp', 'pp', 'sd', 'pd']
     
     with open('test_host_driver_clean.cpp', 'w') as f:
         f.write(generate_cpp_helpers())
