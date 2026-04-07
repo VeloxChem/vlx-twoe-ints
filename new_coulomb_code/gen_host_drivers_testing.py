@@ -251,7 +251,7 @@ if __name__ == "__main__":
             ab_pairs.append(a + b)
     
     cd_pairs = list(ab_pairs)
-    ab_pairs = ['ss', 'sp', 'pp', 'sd', 'pd']
+    ab_pairs = list(cd_pairs)
     
     with open('test_host_driver_clean.cpp', 'w') as f:
         f.write(generate_cpp_helpers())

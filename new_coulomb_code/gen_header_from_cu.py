@@ -46,6 +46,6 @@ def generate_header_from_cu(cu_filename, h_filename):
     print(f"[INFO] Generated header file: {h_filename}")
 
 if __name__ == "__main__":
-    input_cu = 'test_coulomb_sp_d.cu'
-    output_h = 'test_coulomb_sp_d.h'
+    input_cu = 'test_coulomb_spd.cu'
+    output_h = 'test_coulomb_spd.h'
     generate_header_from_cu(input_cu, output_h)

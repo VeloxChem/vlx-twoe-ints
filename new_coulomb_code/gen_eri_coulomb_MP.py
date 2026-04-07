@@ -11,6 +11,7 @@ from sympy import Mul
 
 from erisplitcounter import count_split_twoe_ints
 from coulombfockwriter import write_coulomb_fock_code
+from coulombfockddwriter import write_coulomb_fock_dd_code
 from coulombfocksplitter import split_coulomb_fock_code
 from factorexpr import factor_expr
 
@@ -46,6 +47,41 @@ def generate_fp64_code(base_lines, kernel_token):
                 line = line[:idx].rstrip() + ')'
 
         out.append(line)
+    return out
+
+
+def generate_fp64_code_dd(base_lines, kernel_token):
+    out = []
+    kernel_upper = kernel_token.upper()
+
+    for line in base_lines:
+        if f'computeCoulombFock{kernel_upper}(' in line:
+            line = line.replace(f'computeCoulombFock{kernel_upper}(', f'computeCoulombFock{kernel_upper}_FP64(')
+
+        if '_mat_Q_local' in line and 'const double*' in line:
+            continue
+        if '_mat_Q,' in line and 'const double*' in line:
+            continue
+
+        if 'const double    eri_threshold)' in line:
+            line = line.replace('const double    eri_threshold)', 'const uint32_t* prec_cut_ij_tile)')
+
+        if 'const uint32_t ij = blockDim.x' in line:
+            out.append(line)
+            out.append('    const uint32_t ij_tile = blockIdx.x;')
+            out.append('    const uint32_t prec_cut = prec_cut_ij_tile[ij_tile];')
+            continue
+
+        if 'for (uint32_t m = 0; m <' in line and 'TILE_DIM_LARGE' in line:
+            line = '    for (uint32_t m = 0; m < prec_cut; m++)'
+
+        if 'fabs(' in line and '_mat_Q_local' in line and '<= eri_threshold' in line:
+            idx = line.find('|| (fabs')
+            if idx != -1:
+                line = line[:idx].rstrip() + ')'
+
+        out.append(line)
+
     return out
 
 # ======== Patched logic: automatically translate to the FP32 version ========
@@ -164,15 +200,124 @@ def generate_fp32_code(base_lines, kernel_token):
     return out
 
 
-def write_kernel_variants(fh, factored_lines, kernel_token):
+def generate_fp32_code_dd(base_lines, kernel_token):
+    out = []
+    kernel_upper = kernel_token.upper()
+
+    vars_to_f = [
+        'a_i', 'a_j', 'r_i', 'r_j', 'S_ij_00', 'S1', 'inv_S1', 'PA_0', 'PA_1', 'PB_0', 'PB_1',
+        'a_k', 'a_l', 'r_k', 'r_l', 'S_kl_00', 'S2', 'inv_S2', 'inv_S4', 'PQ',
+        'r2_PQ', 'Lambda', 'QC_0', 'QC_1', 'QD_0', 'QD_1', 'delta', 'eri_ijkl'
+    ]
+
+    for line in base_lines:
+        if f'computeCoulombFock{kernel_upper}(' in line:
+            line = line.replace(f'computeCoulombFock{kernel_upper}(', f'computeCoulombFock{kernel_upper}_FP32(')
+            out.append(line)
+            continue
+
+        if '_mat_Q_local' in line and 'const double*' in line:
+            continue
+        if '_mat_Q,' in line and 'const double*' in line:
+            continue
+
+        if 'const double*' in line and 'mat_J' not in line:
+            line = line.replace('const double*', 'const float* ')
+            line = re.sub(r'([a-z]_prim_info)', r'\1_f', line)
+            line = re.sub(r'([a-z]{2}_mat_D)', r'\1_f', line)
+            line = re.sub(r'([a-z]{2}_pair_data_local)\b', r'\1_f', line)
+            line = re.sub(r'([a-z]{2}_pair_data)(?!_local)\b', r'\1_f', line)
+            line = re.sub(r'(boys_func_table)', r'\1_f', line)
+            line = re.sub(r'(boys_func_ft)', r'\1_f', line)
+
+        if 'const double    eri_threshold)' in line:
+            line = '                       const uint32_t* prec_cut_ij_tile,\n                       const uint32_t* screen_cut_ij_tile)'
+
+        line = line.replace('__shared__ double   delta', '__shared__ float   delta_f')
+        line = line.replace('__shared__ double a_i, a_j, r_i[3], r_j[3], S_ij_00, S1, inv_S1;', '__shared__ float a_i_f, a_j_f, r_i_f[3], r_j_f[3], S_ij_00_f, S1_f, inv_S1_f;')
+        line = line.replace('__shared__ double PA_0, PA_1;', '__shared__ float PA_0_f, PA_1_f;')
+        line = line.replace('__shared__ double PA_0, PA_1, PB_0, PB_1;', '__shared__ float PA_0_f, PA_1_f, PB_0_f, PB_1_f;')
+        line = line.replace('__shared__ double PA_0, PB_0;', '__shared__ float PA_0_f, PB_0_f;')
+        line = line.replace('__shared__ double PA_0, PB_0, PB_1;', '__shared__ float PA_0_f, PB_0_f, PB_1_f;')
+        line = line.replace('__shared__ double PB_0, PB_1;', '__shared__ float PB_0_f, PB_1_f;')
+        line = line.replace('__shared__ double PB_0;', '__shared__ float PB_0_f;')
+        line = line.replace('const double r_k[3]', 'const float r_k_f[3]')
+        line = line.replace('const double r_l[3]', 'const float r_l_f[3]')
+        line = line.replace('const double PQ[3]', 'const float PQ_f[3]')
+        line = line.replace('const double eri_ijkl', 'const float eri_ijkl_f')
+        line = re.sub(r'double\s+(F\d+_t)\[', r'float \1_f[', line)
+
+        for v in vars_to_f:
+            line = re.sub(rf'\b{v}\b', f'{v}_f', line)
+
+        line = re.sub(r'\b(F\d+_t)\b', r'\1_f', line)
+
+        line = line.replace('MATH_CONST_INV_PI', 'MATH_CONST_INV_PI_F')
+        line = line.replace('sqrt(', 'sqrtf(')
+        line = line.replace('gpu::computeBoysFunction(', 'gpu::computeBoysFunction_f(')
+
+        line = re.sub(r'([a-z]_prim_info)\[', r'\1_f[', line)
+        line = re.sub(r'([a-z]{2}_pair_data_local)\[', r'\1_f[', line)
+        line = re.sub(r'([a-z]{2}_pair_data)\[', r'\1_f[', line)
+        line = re.sub(r'([a-z]{2}_mat_D)\[', r'\1_f[', line)
+        line = line.replace('boys_func_table,', 'boys_func_table_f,')
+        line = line.replace('boys_func_ft)', 'boys_func_ft_f)')
+
+        if 'const uint32_t ij = blockDim.x' in line:
+            out.append(line)
+            out.append('    const uint32_t ij_tile = blockIdx.x;')
+            out.append('    const uint32_t prec_cut = prec_cut_ij_tile[ij_tile];')
+            out.append('    const uint32_t screen_cut = screen_cut_ij_tile[ij_tile];')
+            continue
+
+        if 'for (uint32_t m = 0; m <' in line and 'TILE_DIM_LARGE' in line:
+            line = '    for (uint32_t m = prec_cut; m < screen_cut; m++)'
+
+        if 'fabs(' in line and '_mat_Q_local' in line and '<= eri_threshold' in line:
+            idx = line.find('|| (fabs')
+            if idx != -1:
+                line = line[:idx].rstrip() + ')'
+
+        if 'inv_S1_f = ' in line and '1.0' in line:
+            line = '            inv_S1_f = (float) (1.0 / (double)S1_f);'
+
+        if 'ERIs[threadIdx.y] += eri_ijkl_f *' in line:
+            d_match = re.search(r'([a-z]{2}_mat_D_f)', line)
+            d_arr = d_match.group(1) if d_match else 'mat_D_f'
+            out.append(f'        const float D_f = {d_arr}[kl];')
+
+            if '* 2.0' in line or '* 2.0f' in line:
+                out.append('        const float contrib_f = eri_ijkl_f * D_f * 2.0f;')
+            else:
+                out.append('        const float sym_f = (k != l) ? 2.0f : 1.0f;')
+                out.append('        const float contrib_f = eri_ijkl_f * D_f * sym_f;')
+
+            out.append('        ERIs[threadIdx.y] += (double)contrib_f;')
+            continue
+
+        if 'mat_J' not in line and 'ERIs' not in line and 'inv_S1_f =' not in line:
+            line = re.sub(r'(?<![a-zA-Z0-9_])(\d+\.\d+)(?![fF0-9])', r'\1f', line)
+
+        out.append(line)
+
+    return out
+
+
+def write_kernel_variants(fh, factored_lines, kernel_token, is_dd=False):
     fh.write('\n// ================= Original =================\n')
     fh.write('\n'.join(factored_lines) + '\n')
 
-    fp64_lines = generate_fp64_code(factored_lines, kernel_token)
+    if is_dd:
+        fp64_lines = generate_fp64_code_dd(factored_lines, kernel_token)
+    else:
+        fp64_lines = generate_fp64_code(factored_lines, kernel_token)
     fh.write('\n// ================= FP64 =================\n')
     fh.write('\n'.join(fp64_lines) + '\n')
 
-    fp32_lines = generate_fp32_code(factored_lines, kernel_token)
+    if is_dd:
+        fp32_lines = generate_fp32_code_dd(factored_lines, kernel_token)
+    else:
+        fp32_lines = generate_fp32_code(factored_lines, kernel_token)
     fh.write('\n// ================= FP32 =================\n')
     fh.write('\n'.join(fp32_lines) + '\n')
 
@@ -187,9 +332,10 @@ for i, a in enumerate(angmoms):
         ab_list.append(a + b)
 
 cd_list = list(ab_list)
-new_ab_list = ['ss', 'sp', 'pp', 'sd', 'pd']
+# new_ab_list = ['ss', 'sp', 'pp', 'sd', 'pd', 'dd']
+new_ab_list = ['dd']
 
-fh = open('test_coulomb_sp_d.cu', 'w')
+fh = open('test_coulomb_spd.cu', 'w')
 
 for a, b in new_ab_list:
     for c, d in cd_list:
@@ -198,7 +344,12 @@ for a, b in new_ab_list:
 
         print(eri_name, count)
 
-        code = write_coulomb_fock_code(eri_name)
+        is_dd = (a + b).upper() == 'DD'
+
+        if is_dd:
+            code = write_coulomb_fock_dd_code(eri_name)
+        else:
+            code = write_coulomb_fock_code(eri_name)
 
         if len(count) == 1:
             start_end_index_pairs = []
@@ -277,7 +428,7 @@ for a, b in new_ab_list:
 
             print(f'{kernel_name}: before {total_flop_count_original}, after {total_flop_count_factored}\n')
 
-            write_kernel_variants(fh, base_factored_code_lines, eri_name)
+            write_kernel_variants(fh, base_factored_code_lines, eri_name, is_dd=is_dd)
 
         else:
             new_code = split_coulomb_fock_code(eri_name, code, count)
@@ -353,15 +504,17 @@ for a, b in new_ab_list:
             kernel_name = None
             term_name = None
             current_lines = []
+            pending_kernel_prefix = []
 
             for line in new_code:
                 if eri_name.upper() in line:
                     if current_lines and kernel_name is not None:
                         kernel_token = kernel_name.replace('computeCoulombFock', '')
-                        write_kernel_variants(fh, current_lines, kernel_token)
+                        write_kernel_variants(fh, current_lines, kernel_token, is_dd=is_dd)
                     kernel_name = line.strip().split('(')[0]
                     term_name = None
-                    current_lines = [line]
+                    current_lines = pending_kernel_prefix + [line]
+                    pending_kernel_prefix = []
                     continue
 
                 if kernel_name is not None:
@@ -381,10 +534,16 @@ for a, b in new_ab_list:
                             term_name = None
                             continue
                     else:
+                        if line.lstrip().startswith('__global__ void __launch_bounds__(TILE_SIZE_J)'):
+                            pending_kernel_prefix = [line]
+                            continue
                         current_lines.append(line)
+                else:
+                    if line.lstrip().startswith('__global__ void __launch_bounds__(TILE_SIZE_J)'):
+                        pending_kernel_prefix = [line]
 
             if current_lines and kernel_name is not None:
                 kernel_token = kernel_name.replace('computeCoulombFock', '')
-                write_kernel_variants(fh, current_lines, kernel_token)
+                write_kernel_variants(fh, current_lines, kernel_token, is_dd=is_dd)
 
 fh.close()
