@@ -67,36 +67,78 @@ void check_J_against_ref(const std::string& tag,
 // ====== Helper 2: Cut Status Printing ======
 void print_cut_status(const std::string& tag,
                       const std::vector<uint32_t>& prec_cut_ij_tile_h,
+                      const std::vector<uint32_t>& screen_cut_ij_tile_h,
                       uint32_t cd_prim_pair_count,
                       uint32_t tile_dim)
 {
     const uint32_t m_tiles = (cd_prim_pair_count + tile_dim - 1) / tile_dim;
-    uint32_t cut_min = UINT_MAX, cut_max = 0, n_cut0 = 0, n_cutfull = 0;
-    uint64_t cut_sum = 0;
+    uint32_t prec_cut_min = UINT_MAX;
+    uint32_t prec_cut_max = 0;
+    uint64_t prec_cut_sum = 0;
+    uint32_t screen_cut_min = UINT_MAX;
+    uint32_t screen_cut_max = 0;
+    uint64_t screen_cut_sum = 0;
 
-    for (uint32_t c : prec_cut_ij_tile_h) {
-        cut_min = std::min(cut_min, c); cut_max = std::max(cut_max, c); cut_sum += c;
-        if (c == 0) n_cut0++;
-        if (c >= m_tiles) n_cutfull++;
+    uint32_t n_prec_cut0 = 0;
+    uint32_t n_prec_cutfull = 0;
+
+    uint64_t fp32_tile_sum = 0;
+
+    for (size_t t = 0; t < prec_cut_ij_tile_h.size(); ++t) {
+        const uint32_t prec = prec_cut_ij_tile_h[t];
+        const uint32_t screen = screen_cut_ij_tile_h[t];
+
+        prec_cut_min = std::min(prec_cut_min, prec);
+        prec_cut_max = std::max(prec_cut_max, prec);
+        prec_cut_sum += prec;
+        if (prec == 0) n_prec_cut0++;
+        if (prec >= m_tiles) n_prec_cutfull++;
+
+        screen_cut_min = std::min(screen_cut_min, screen);
+        screen_cut_max = std::max(screen_cut_max, screen);
+        screen_cut_sum += screen;
+
+        fp32_tile_sum += (screen >= prec) ? (screen - prec) : 0;
     }
 
-    const double cut_avg = (double)cut_sum / (double)prec_cut_ij_tile_h.size();
-    const double fp32_frac = (m_tiles > 0) ? (double)(m_tiles - cut_avg) / (double)m_tiles : 0.0;
+    const double prec_cut_avg = (double)prec_cut_sum / (double)prec_cut_ij_tile_h.size();
+    const double screen_cut_avg = (double)screen_cut_sum / (double)screen_cut_ij_tile_h.size();
+    const double fp32_frac_among_computed =
+        (screen_cut_sum > 0) ? (double)fp32_tile_sum / (double)screen_cut_sum : 0.0;
+    const double fp64_frac_among_computed =
+        (screen_cut_sum > 0) ? (double)prec_cut_sum / (double)screen_cut_sum : 0.0;
+    const double screened_frac_among_all =
+        (m_tiles > 0) ? (double)(m_tiles * prec_cut_ij_tile_h.size() - screen_cut_sum) /
+                            (double)(m_tiles * prec_cut_ij_tile_h.size())
+                      : 0.0;
 
     std::stringstream ss;
     ss << "=== " << tag << " cut stats (host) ===\\n"
        << "  ij_tiles         = " << prec_cut_ij_tile_h.size() << "\\n"
        << "  kl_tiles (m_tiles)= " << m_tiles << "\\n"
-       << "  cut min / max    = " << cut_min << " / " << cut_max << "\\n"
-       << "  cut avg          = " << cut_avg << "\\n"
-       << "  FP32 fraction    = " << fp32_frac * 100.0 << " %\\n"
-       << "  cut==0 tiles     = " << n_cut0 << "\\n"
-       << "  cut>=m_tiles     = " << n_cutfull << "\\n"
+       << "  prec cut min/max = " << prec_cut_min << " / " << prec_cut_max << "\\n"
+       << "  prec cut avg     = " << prec_cut_avg << "\\n"
+       << "  screen cut min/max = " << screen_cut_min << " / " << screen_cut_max << "\\n"
+       << "  screen cut avg   = " << screen_cut_avg << "\\n"
+       << "  FP64 fraction among computed = " << fp64_frac_among_computed * 100.0 << " %\\n"
+       << "  FP32 fraction among computed = " << fp32_frac_among_computed * 100.0 << " %\\n"
+       << "  screened fraction among all  = " << screened_frac_among_all * 100.0 << " %\\n"
+       << "  prec cut==0 tiles     = " << n_prec_cut0 << "\\n"
+       << "  prec cut>=m_tiles     = " << n_prec_cutfull << "\\n"
        << "===============================\\n";
        
     std::ofstream outfile(REPORT_FILE, std::ios_base::app);
     if (outfile.is_open()) { outfile << ss.str(); outfile.close(); } 
     else { std::cout << ss.str(); }
+}
+
+void print_cut_status_dd(const std::string& tag,
+                         const std::vector<uint32_t>& prec_cut_ij_tile_h,
+                         const std::vector<uint32_t>& screen_cut_ij_tile_h,
+                         uint32_t cd_prim_pair_count,
+                         uint32_t kl_tile_dim)
+{
+    print_cut_status(tag, prec_cut_ij_tile_h, screen_cut_ij_tile_h, cd_prim_pair_count, kl_tile_dim);
 }
 } // namespace end
 """
@@ -106,6 +148,7 @@ def generate_host_driver_code(eri_name):
     ab = eri_name[:2].lower()
     cd = eri_name[2:].lower()
     eri_upper = eri_name.upper()
+    is_ddxx = (ab == 'dd')
     vlxpath = '../../VeloxChem.gpu'
     split_count = count_split_twoe_ints(vlxpath, 'coulomb', eri_name.lower())
     kernel_tokens = [eri_upper] if len(split_count) == 1 else [f"{eri_upper}{i}" for i in range(len(split_count))]
@@ -138,6 +181,26 @@ def generate_host_driver_code(eri_name):
     c.append(f"""
             const double tau_precision = 1e-6;
             uint32_t* d_prec_cut_ij_tile = nullptr;
+    """)
+
+    if is_ddxx:
+        c.append(f"""
+            auto prec_cut_ij_tile_h = build_cut_ij_tile_dd({ab}_mat_Q_local, {cd}_mat_Q, {cd}_mat_D,
+                                                            (uint32_t){ab}_prim_pair_count_local, (uint32_t){cd}_prim_pair_count,
+                                                            TILE_DIM_SMALL, TILE_DIM_LARGE, tau_precision);
+            const uint32_t nij_tiles = ({ab}_prim_pair_count_local + TILE_DIM_SMALL - 1) / TILE_DIM_SMALL;
+            gpuSafe(gpuMalloc((void**)&d_prec_cut_ij_tile, nij_tiles * sizeof(uint32_t)));
+            gpuSafe(gpuMemcpyAsync(d_prec_cut_ij_tile, prec_cut_ij_tile_h.data(), nij_tiles * sizeof(uint32_t), gpuMemcpyHostToDevice, stream));
+
+            uint32_t* d_screen_cut_ij_tile = nullptr;
+            auto screen_cut_ij_tile_h = build_cut_ij_tile_dd({ab}_mat_Q_local, {cd}_mat_Q, {cd}_mat_D,
+                                                              (uint32_t){ab}_prim_pair_count_local, (uint32_t){cd}_prim_pair_count,
+                                                              TILE_DIM_SMALL, TILE_DIM_LARGE, eri_threshold);
+            gpuSafe(gpuMalloc((void**)&d_screen_cut_ij_tile, nij_tiles * sizeof(uint32_t)));
+            gpuSafe(gpuMemcpyAsync(d_screen_cut_ij_tile, screen_cut_ij_tile_h.data(), nij_tiles * sizeof(uint32_t), gpuMemcpyHostToDevice, stream));
+        """)
+    else:
+        c.append(f"""
             auto prec_cut_ij_tile_h = build_cut_ij_tile({ab}_mat_Q_local, {cd}_mat_Q, {cd}_mat_D, (uint32_t){ab}_prim_pair_count_local, (uint32_t){cd}_prim_pair_count, TILE_DIM, tau_precision);
             const uint32_t nij_tiles = ({ab}_prim_pair_count_local + TILE_DIM - 1) / TILE_DIM;
             gpuSafe(gpuMalloc((void**)&d_prec_cut_ij_tile, nij_tiles * sizeof(uint32_t)));
@@ -147,6 +210,9 @@ def generate_host_driver_code(eri_name):
             auto screen_cut_ij_tile_h = build_cut_ij_tile({ab}_mat_Q_local, {cd}_mat_Q, {cd}_mat_D, (uint32_t){ab}_prim_pair_count_local, (uint32_t){cd}_prim_pair_count, TILE_DIM, eri_threshold);
             gpuSafe(gpuMalloc((void**)&d_screen_cut_ij_tile, nij_tiles * sizeof(uint32_t)));
             gpuSafe(gpuMemcpyAsync(d_screen_cut_ij_tile, screen_cut_ij_tile_h.data(), nij_tiles * sizeof(uint32_t), gpuMemcpyHostToDevice, stream));
+        """)
+
+    c.append(f"""
 
             // Float versions mapping
             std::vector<float> {ab}_mat_Q_local_f    = to_float_vec({ab}_mat_Q_local);
@@ -234,9 +300,16 @@ def generate_host_driver_code(eri_name):
     for p in prims:
         c.append(f"            gpuSafe(gpuFree(d_{p}_prim_info_f));")
 
-    c.append(f"""
+    if is_ddxx:
+        c.append(f"""
             check_J_against_ref("{eri_upper} Two Separate Kernels (J2_2kernels vs ref)", h_mat_J2_2kernels, h_mat_J2_ref, (uint32_t){ab}_prim_pair_count_local);       
-            print_cut_status("{eri_upper}", prec_cut_ij_tile_h, (uint32_t){cd}_prim_pair_count, TILE_DIM);
+            print_cut_status_dd("{eri_upper}", prec_cut_ij_tile_h, screen_cut_ij_tile_h, (uint32_t){cd}_prim_pair_count, TILE_DIM_LARGE);
+        }}
+    """)
+    else:
+        c.append(f"""
+            check_J_against_ref("{eri_upper} Two Separate Kernels (J2_2kernels vs ref)", h_mat_J2_2kernels, h_mat_J2_ref, (uint32_t){ab}_prim_pair_count_local);       
+            print_cut_status("{eri_upper}", prec_cut_ij_tile_h, screen_cut_ij_tile_h, (uint32_t){cd}_prim_pair_count, TILE_DIM);
         }}
     """)
 
