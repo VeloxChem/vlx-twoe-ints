@@ -131,15 +131,6 @@ void print_cut_status(const std::string& tag,
     if (outfile.is_open()) { outfile << ss.str(); outfile.close(); } 
     else { std::cout << ss.str(); }
 }
-
-void print_cut_status_dd(const std::string& tag,
-                         const std::vector<uint32_t>& prec_cut_ij_tile_h,
-                         const std::vector<uint32_t>& screen_cut_ij_tile_h,
-                         uint32_t cd_prim_pair_count,
-                         uint32_t kl_tile_dim)
-{
-    print_cut_status(tag, prec_cut_ij_tile_h, screen_cut_ij_tile_h, cd_prim_pair_count, kl_tile_dim);
-}
 } // namespace end
 """
 
@@ -303,7 +294,7 @@ def generate_host_driver_code(eri_name):
     if is_ddxx:
         c.append(f"""
             check_J_against_ref("{eri_upper} Two Separate Kernels (J2_2kernels vs ref)", h_mat_J2_2kernels, h_mat_J2_ref, (uint32_t){ab}_prim_pair_count_local);       
-            print_cut_status_dd("{eri_upper}", prec_cut_ij_tile_h, screen_cut_ij_tile_h, (uint32_t){cd}_prim_pair_count, TILE_DIM_LARGE);
+            print_cut_status("{eri_upper}", prec_cut_ij_tile_h, screen_cut_ij_tile_h, (uint32_t){cd}_prim_pair_count, TILE_DIM_LARGE);
         }}
     """)
     else:
